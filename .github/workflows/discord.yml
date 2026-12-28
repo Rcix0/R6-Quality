@@ -1,0 +1,46 @@
+# Posts in the Discord "news" channel every time a new R6 Quality release is published.
+# It also runs when this file changes, or by hand from the Actions tab: it then announces the latest release.
+name: Discord announcement
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/discord.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
+    steps:
+      - name: Post to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          ROLE: '1587058911079567505'
+        run: |
+          if [ -z "$WEBHOOK" ]; then echo "::error::Secret DISCORD_WEBHOOK is missing"; exit 1; fi
+          gh release view $TAG --repo "$REPO" --json name,body,url > release.json
+          jq --arg role "$ROLE" --arg repo "$REPO" '
+            (.body | gsub("\r"; "")) as $all
+            | ($all | split("\n---\n") | last | gsub("^\\s+|\\s+$"; "")) as $notes
+            | {
+                username: "R6 Quality",
+                content: "<@&\($role)> **\(.name) is out!** A new version is available.",
+                allowed_mentions: { roles: [$role] },
+                embeds: [{
+                  title: .name,
+                  url: .url,
+                  color: 6540287,
+                  description: ((if ($notes | length) > 1800 then $notes[0:1800] + "…" else $notes end)
+                    + "\n\n**[Download R6 Quality](https://github.com/\($repo)/releases/latest/download/R6-Quality-Setup.exe)**")
+                }]
+              }' release.json > message.json
+          curl --fail-with-body -sS -H 'Content-Type: application/json' -d @message.json "$WEBHOOK"
